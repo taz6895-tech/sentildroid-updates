@@ -1,0 +1,70 @@
+package com.sentineldroid.update
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.AttributeSet
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.sentineldroid.R
+
+class UpdateBannerView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : LinearLayout(context, attrs) {
+
+    private val tvTitle: TextView
+    private val tvVersion: TextView
+    private val tvNotes: TextView
+    private val btnDownload: Button
+    private val btnDismiss: Button
+
+    init {
+        LayoutInflater.from(context).inflate(R.layout.view_update_banner, this, true)
+        orientation = VERTICAL
+        tvTitle    = findViewById(R.id.tv_update_title)
+        tvVersion  = findViewById(R.id.tv_update_version)
+        tvNotes    = findViewById(R.id.tv_update_notes)
+        btnDownload = findViewById(R.id.btn_update_download)
+        btnDismiss  = findViewById(R.id.btn_update_dismiss)
+        visibility  = View.GONE
+    }
+
+    fun showUpdate(info: UpdateInfo, checker: UpdateChecker) {
+        if (!info.updateAvailable) { visibility = View.GONE; return }
+        if (checker.isDismissed(info.latestVersion)) { visibility = View.GONE; return }
+
+        tvTitle.text = "🆕 SentinelDroid ${info.latestVersion} is available"
+        tvVersion.text = "You have v${info.currentVersion} → Latest: v${info.latestVersion}"
+        tvNotes.text = info.releaseNotes
+
+        btnDownload.setOnClickListener {
+            // FIX: re-validate URL before opening — defense in depth even though
+            // UpdateChecker already validates; never trust data from the network directly.
+            val rawUrl = info.downloadUrl.ifEmpty {
+                "https://github.com/sentineldroid-app/updates/releases/latest"
+            }
+            val safeUrl = if (rawUrl.startsWith("https://github.com/") ||
+                              rawUrl.startsWith("https://raw.githubusercontent.com/"))
+                rawUrl else "https://github.com/sentineldroid-app/updates/releases/latest"
+
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                })
+            } catch (e: Exception) { /* no browser */ }
+        }
+
+        btnDismiss.setOnClickListener {
+            checker.dismissUpdate(info.latestVersion)
+            visibility = View.GONE
+        }
+
+        visibility = View.VISIBLE
+    }
+
+    fun hide() { visibility = View.GONE }
+}

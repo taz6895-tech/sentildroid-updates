@@ -1,0 +1,103 @@
+package com.sentineldroid.ui.sms
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.view.*
+import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.sentineldroid.R
+import com.sentineldroid.scanner.SmsPhishingScanner
+import com.sentineldroid.scanner.ThreatLevel
+import kotlinx.coroutines.launch
+
+class SmsFragment : Fragment() {
+
+    private val requestSmsPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) runScan() else showPermissionDenied() }
+
+    override fun onCreateView(i: LayoutInflater, c: ViewGroup?, s: Bundle?) =
+        i.inflate(R.layout.fragment_sms, c, false)
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        view.findViewById<Button>(R.id.btn_sms_scan).setOnClickListener { checkAndScan() }
+    }
+
+    private fun checkAndScan() {
+        if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.READ_SMS)
+            == PackageManager.PERMISSION_GRANTED) {
+            runScan()
+        } else {
+            requestSmsPermission.launch(Manifest.permission.READ_SMS)
+        }
+    }
+
+    private fun runScan() {
+        val view = view ?: return
+        val btnScan: Button         = view.findViewById(R.id.btn_sms_scan)
+        val tvStatus: TextView      = view.findViewById(R.id.tv_sms_status)
+        val container: LinearLayout = view.findViewById(R.id.ll_sms_results)
+
+        btnScan.isEnabled = false
+        tvStatus.text = "Scanning SMS inbox for phishing..."
+        container.removeAllViews()
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val scanner = SmsPhishingScanner(requireContext())
+                val results = scanner.scanInbox(200)
+
+                if (results.isEmpty()) {
+                    tvStatus.text = "✅ No suspicious SMS messages found in inbox"
+                } else {
+                    tvStatus.text = "⚠️ ${results.size} suspicious message(s) found"
+                    for (r in results) {
+                        val card = LinearLayout(requireContext()).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(12, 12, 12, 12)
+                            setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.surface))
+                            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT)
+                            lp.bottomMargin = 8; layoutParams = lp
+                        }
+                        val riskColor = when (r.riskLevel) {
+                            ThreatLevel.HIGH, ThreatLevel.CRITICAL -> R.color.threat_high
+                            ThreatLevel.MEDIUM -> R.color.threat_medium
+                            else -> R.color.threat_low
+                        }
+                        card.addView(TextView(requireContext()).apply {
+                            text = "From: ${r.sender}  •  ${scanner.formatDate(r.timestampMs)}"
+                            textSize = 12f; setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary))
+                        })
+                        card.addView(TextView(requireContext()).apply {
+                            text = r.preview; textSize = 13f
+                            setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary))
+                            setPadding(0, 4, 0, 4)
+                        })
+                        for (threat in r.detectedThreats) {
+                            card.addView(TextView(requireContext()).apply {
+                                text = "⚠️ $threat"; textSize = 12f
+                                setTextColor(ContextCompat.getColor(requireContext(), riskColor))
+                            })
+                        }
+                        container.addView(card)
+                    }
+                }
+            } catch (e: SecurityException) {
+                tvStatus.text = "SMS permission required — tap Scan and allow access"
+            } catch (e: Exception) {
+                tvStatus.text = "Scan failed — please try again"
+            } finally { btnScan.isEnabled = true }
+        }
+    }
+
+    private fun showPermissionDenied() {
+        view?.findViewById<TextView>(R.id.tv_sms_status)?.text =
+            "SMS permission denied. Grant it in Settings → Apps → SentinelDroid → Permissions."
+    }
+}

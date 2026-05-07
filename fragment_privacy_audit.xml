@@ -1,0 +1,108 @@
+package com.sentineldroid.ui.wifihistory
+
+import android.os.Bundle
+import android.view.*
+import android.widget.*
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.sentineldroid.R
+import com.sentineldroid.scanner.ThreatLevel
+import com.sentineldroid.scanner.WifiHistoryScanner
+import kotlinx.coroutines.launch
+
+class WifiHistoryFragment : Fragment() {
+    override fun onCreateView(i: LayoutInflater, c: ViewGroup?, s: Bundle?) =
+        i.inflate(R.layout.fragment_wifi_history, c, false)
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val btnScan: Button         = view.findViewById(R.id.btn_wifi_scan)
+        val btnClear: Button        = view.findViewById(R.id.btn_wifi_clear)
+        val tvStatus: TextView      = view.findViewById(R.id.tv_wifi_status)
+        val container: LinearLayout = view.findViewById(R.id.ll_wifi_history)
+
+        val scanner = WifiHistoryScanner(requireContext())
+
+        fun showHistory(scan: Boolean) {
+            btnScan.isEnabled = false
+            tvStatus.text = if (scan) "Scanning nearby networks..." else "Loading history..."
+            container.removeAllViews()
+
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val entries = if (scan) scanner.scanAndRecord() else scanner.getFullHistory()
+
+                    if (entries.isEmpty()) {
+                        tvStatus.text = "No WiFi history yet — tap Scan to start"
+                        return@launch
+                    }
+
+                    val highRisk = entries.count { it.riskLevel >= ThreatLevel.HIGH }
+                    tvStatus.text = "${entries.size} network(s) in history" +
+                        if (highRisk > 0) " · ⚠️ $highRisk risky" else " · ✅ all encrypted"
+
+                    for (entry in entries) {
+                        val card = LinearLayout(requireContext()).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(12, 12, 12, 12)
+                            setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.surface))
+                            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT)
+                            lp.bottomMargin = 6; layoutParams = lp
+                        }
+
+                        val riskColor = when (entry.riskLevel) {
+                            ThreatLevel.HIGH, ThreatLevel.CRITICAL -> R.color.threat_high
+                            ThreatLevel.MEDIUM -> R.color.threat_medium
+                            ThreatLevel.LOW    -> R.color.threat_low
+                            else               -> R.color.threat_safe
+                        }
+
+                        card.addView(LinearLayout(requireContext()).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            addView(TextView(requireContext()).apply {
+                                text = entry.ssid.ifEmpty { "(hidden network)" }
+                                textSize = 15f
+                                setTypeface(null, android.graphics.Typeface.BOLD)
+                                setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary))
+                                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                            })
+                            addView(TextView(requireContext()).apply {
+                                text = entry.encryptionType
+                                textSize = 12f
+                                setTextColor(ContextCompat.getColor(requireContext(), riskColor))
+                            })
+                        })
+
+                        card.addView(TextView(requireContext()).apply {
+                            text = entry.riskReason
+                            textSize = 12f; setPadding(0, 2, 0, 2)
+                            setTextColor(ContextCompat.getColor(requireContext(), riskColor))
+                        })
+
+                        card.addView(TextView(requireContext()).apply {
+                            text = "First seen: ${scanner.formatDate(entry.firstSeenMs)}  " +
+                                "· Detected ${entry.timesDetected}x"
+                            textSize = 11f
+                            setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary))
+                        })
+
+                        container.addView(card)
+                    }
+                } catch (e: Exception) {
+                    tvStatus.text = "Scan failed — please try again"
+                } finally { btnScan.isEnabled = true }
+            }
+        }
+
+        btnScan.setOnClickListener { showHistory(scan = true) }
+        btnClear.setOnClickListener {
+            scanner.clearHistory()
+            container.removeAllViews()
+            tvStatus.text = "History cleared"
+        }
+
+        showHistory(scan = false)
+    }
+}

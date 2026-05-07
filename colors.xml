@@ -1,0 +1,141 @@
+package com.sentineldroid.ui.privacyaudit
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.view.*
+import android.widget.*
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.sentineldroid.R
+import com.sentineldroid.scanner.PrivacyAuditScanner
+import com.sentineldroid.scanner.ThreatLevel
+import kotlinx.coroutines.launch
+
+class PrivacyAuditFragment : Fragment() {
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+        return inflater.inflate(R.layout.fragment_privacy_audit, container, false)
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+
+        val container: LinearLayout = view.findViewById(R.id.ll_privacy_container)
+        val btnScan: Button = view.findViewById(R.id.btn_privacy_scan)
+        val tvStatus: TextView = view.findViewById(R.id.tv_privacy_status)
+        val tvSummary: TextView = view.findViewById(R.id.tv_privacy_summary)
+
+        btnScan.setOnClickListener {
+            btnScan.isEnabled = false
+            tvStatus.text = "Auditing all app permissions..."
+            container.removeAllViews()
+
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val scanner = PrivacyAuditScanner(requireContext())
+                    val result = scanner.audit()
+
+                    tvSummary.text = "${result.totalAppsWithSensitiveAccess} apps have sensitive permissions" +
+                        (result.mostInvasiveApp?.let { " • Most invasive: ${it.first} (${it.second} perms)" } ?: "")
+                    tvStatus.text = "Audit complete — ${result.byCategory.values.sumOf { it.size }} permission grants found"
+
+                    if (result.byCategory.isEmpty()) {
+                        tvStatus.text = "✅ No sensitive permissions found"
+                        return@launch
+                    }
+
+                    for ((category, entries) in result.byCategory) {
+                        if (entries.isEmpty()) continue
+
+                        // Category header
+                        val header = TextView(requireContext()).apply {
+                            text = "${category.emoji} ${category.label} (${entries.size})"
+                            textSize = 15f
+                            setTypeface(null, android.graphics.Typeface.BOLD)
+                            setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary))
+                            setPadding(0, 16, 0, 8)
+                        }
+                        container.addView(header)
+
+                        for (entry in entries) {
+                            addPermissionRow(container, entry.appName, entry.packageName,
+                                entry.permissionLabel, entry.riskLevel)
+                        }
+
+                        val divider = View(requireContext()).apply {
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT, 1)
+                            setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.divider))
+                        }
+                        container.addView(divider)
+                    }
+
+                } catch (e: Exception) {
+                    tvStatus.text = "Scan failed — please try again"
+                } finally {
+                    btnScan.isEnabled = true
+                }
+            }
+        }
+    }
+
+    private fun addPermissionRow(container: LinearLayout, appName: String, pkgName: String,
+                                  permLabel: String, risk: ThreatLevel) {
+        val row = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(8, 8, 8, 8)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+
+        val dotColor = when (risk) {
+            ThreatLevel.HIGH, ThreatLevel.CRITICAL -> R.color.threat_high
+            ThreatLevel.MEDIUM -> R.color.threat_medium
+            else -> R.color.threat_low
+        }
+
+        val dot = TextView(requireContext()).apply {
+            text = "●"
+            textSize = 10f
+            setTextColor(ContextCompat.getColor(requireContext(), dotColor))
+            setPadding(0, 0, 8, 0)
+        }
+
+        val textBlock = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        textBlock.addView(TextView(requireContext()).apply {
+            text = appName
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary))
+        })
+        textBlock.addView(TextView(requireContext()).apply {
+            text = permLabel
+            textSize = 11f
+            setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary))
+        })
+
+        val btnRevoke = Button(requireContext()).apply {
+            text = "Manage"
+            textSize = 11f
+            setPadding(8, 4, 8, 4)
+            setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.surface))
+            setTextColor(ContextCompat.getColor(requireContext(), R.color.primary))
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:$pkgName")
+                    })
+                } catch (e: Exception) {}
+            }
+        }
+
+        row.addView(dot)
+        row.addView(textBlock)
+        row.addView(btnRevoke)
+        container.addView(row)
+    }
+}

@@ -1,0 +1,109 @@
+package com.sentineldroid.ui.rootcheck
+
+import android.os.Bundle
+import android.view.*
+import android.widget.*
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.sentineldroid.R
+import com.sentineldroid.scanner.RootDetector
+import com.sentineldroid.scanner.ThreatLevel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class RootCheckFragment : Fragment() {
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+        return inflater.inflate(R.layout.fragment_root_check, container, false)
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val tvResult: TextView       = view.findViewById(R.id.tv_root_result)
+        val tvSummary: TextView      = view.findViewById(R.id.tv_root_summary)
+        val container: LinearLayout  = view.findViewById(R.id.ll_root_findings)
+        val btnScan: Button          = view.findViewById(R.id.btn_root_scan)
+
+        fun scan() {
+            btnScan.isEnabled = false
+            tvResult.text = "Scanning..."
+            container.removeAllViews()
+
+            viewLifecycleOwner.lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    RootDetector.check(requireContext())
+                }
+
+                val (label, color) = when (result.riskLevel) {
+                    ThreatLevel.SAFE     -> Pair("✅ SECURE",    R.color.threat_safe)
+                    ThreatLevel.LOW      -> Pair("🟡 LOW RISK",  R.color.threat_low)
+                    ThreatLevel.MEDIUM   -> Pair("🟠 CAUTION",   R.color.threat_medium)
+                    ThreatLevel.HIGH,
+                    ThreatLevel.CRITICAL -> Pair("🔴 HIGH RISK", R.color.threat_high)
+                }
+                tvResult.text = label
+                tvResult.setTextColor(ContextCompat.getColor(requireContext(), color))
+
+                val summaryParts = mutableListOf<String>()
+                if (result.isRooted)    summaryParts += "Device appears rooted"
+                if (result.isEmulator)  summaryParts += "Running on emulator"
+                if (result.isDebugBuild) summaryParts += "Debug build"
+                tvSummary.text = summaryParts.joinToString(" • ")
+                    .ifEmpty { "No integrity issues found" }
+
+                for (finding in result.findings) {
+                    val tv = TextView(requireContext()).apply {
+                        text = finding
+                        textSize = 13f
+                        setPadding(0, 8, 0, 8)
+                        setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary))
+                    }
+                    container.addView(tv)
+                    container.addView(View(requireContext()).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, 1)
+                        setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.divider))
+                    })
+                }
+
+                if (result.isRooted) {
+                    addWarningBox(container,
+                        "⚠️ Root Access Compromises Security",
+                        "On a rooted device, other apps can read your stored data (including SentinelDroid's scan results), bypass app sandboxing, intercept network traffic, and install malware that survives factory reset. All security guarantees are weakened on a rooted device.")
+                }
+
+                btnScan.isEnabled = true
+            }
+        }
+
+        btnScan.setOnClickListener { scan() }
+        scan()
+    }
+
+    private fun addWarningBox(container: LinearLayout, title: String, message: String) {
+        val ctx = requireContext()
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(12, 12, 12, 12)
+            setBackgroundColor(ContextCompat.getColor(ctx, R.color.threat_high))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).also { it.topMargin = 12 }
+        }
+        box.addView(TextView(ctx).apply {
+            text = title
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.WHITE)
+        })
+        box.addView(TextView(ctx).apply {
+            text = message
+            textSize = 12f
+            setPadding(0, 6, 0, 0)
+            setTextColor(android.graphics.Color.WHITE)
+        })
+        container.addView(box)
+    }
+}

@@ -1,0 +1,173 @@
+package com.sentineldroid.update
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class UpdateInfo(
+    val currentVersion: String,
+    val latestVersion: String,
+    val updateAvailable: Boolean,
+    val releaseNotes: String,
+    val downloadUrl: String,
+    val checkFailed: Boolean = false
+)
+
+class UpdateChecker(private val context: Context) {
+
+    companion object {
+        // Change this after GitHub setup (see UPDATE_SETUP.md)
+        const val VERSION_URL          = "https://raw.githubusercontent.com/sentineldroid-app/updates/main/version.json"
+        const val CURRENT_VERSION      = "1.4.0"
+        const val CURRENT_VERSION_CODE = 4
+
+        private const val PREFS_NAME           = "sentineldroid_update"
+        private const val KEY_LAST_CHECK       = "last_check_ms"
+        private const val KEY_DISMISSED_VER    = "dismissed_version"
+        private const val CHECK_INTERVAL_MS    = 6 * 60 * 60 * 1000L   // 6 hours
+        private const val TIMEOUT_MS           = 6000
+        private const val MAX_RESPONSE_BYTES   = 8192   // FIX: cap response size to prevent memory bomb
+
+        // FIX: only raw.githubusercontent.com is allowed as the update host
+        private val ALLOWED_UPDATE_HOST        = "raw.githubusercontent.com"
+
+        // FIX: download links must start with these trusted prefixes
+        private val ALLOWED_DOWNLOAD_PREFIXES  = listOf(
+            "https://github.com/",
+            "https://raw.githubusercontent.com/"
+        )
+    }
+
+    private val prefs: SharedPreferences by lazy {
+        // FIX: use EncryptedSharedPreferences — consistent with rest of app
+        try {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                context, "${PREFS_NAME}_enc", masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        } catch (e: Exception) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        }
+    }
+
+    fun getCurrentVersion(): String = CURRENT_VERSION
+
+    fun isDismissed(version: String): Boolean =
+        prefs.getString(KEY_DISMISSED_VER, "") == version
+
+    fun dismissUpdate(version: String) =
+        prefs.edit().putString(KEY_DISMISSED_VER, version).apply()
+
+    fun shouldCheck(): Boolean {
+        val last = prefs.getLong(KEY_LAST_CHECK, 0L)
+        return System.currentTimeMillis() - last > CHECK_INTERVAL_MS
+    }
+
+    suspend fun checkForUpdate(forceCheck: Boolean = false): UpdateInfo =
+        withContext(Dispatchers.IO) {
+            if (!forceCheck && !shouldCheck()) {
+                return@withContext noUpdate()
+            }
+
+            prefs.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+
+            // FIX: validate that VERSION_URL is actually from our trusted host
+            val parsedUri = try { Uri.parse(VERSION_URL) } catch (e: Exception) {
+                return@withContext failedCheck()
+            }
+            if (parsedUri.host != ALLOWED_UPDATE_HOST) {
+                return@withContext failedCheck()
+            }
+            if (parsedUri.scheme != "https") {
+                return@withContext failedCheck()
+            }
+
+            var conn: HttpURLConnection? = null
+            return@withContext try {
+                conn = (URL(VERSION_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = TIMEOUT_MS
+                    readTimeout    = TIMEOUT_MS
+                    setRequestProperty("Cache-Control", "no-cache")
+                    setRequestProperty("User-Agent",    "SentinelDroid-Android/$CURRENT_VERSION")
+                    // FIX: reject redirects to prevent open-redirect to malicious server
+                    instanceFollowRedirects = false
+                }
+
+                // FIX: reject any redirect (302, 301, etc.)
+                val code = conn.responseCode
+                if (code in 300..399) return@withContext failedCheck()
+                if (code != 200)      return@withContext failedCheck()
+
+                // FIX: cap response size before reading
+                val contentLen = conn.contentLength
+                if (contentLen > MAX_RESPONSE_BYTES) return@withContext failedCheck()
+
+                val json = conn.inputStream
+                    .bufferedReader()
+                    .readText()
+                    .take(MAX_RESPONSE_BYTES)
+
+                parseVersionJson(json)
+
+            } catch (e: Exception) {
+                failedCheck()
+            } finally {
+                conn?.disconnect()
+            }
+        }
+
+    private fun parseVersionJson(json: String): UpdateInfo {
+        val latest      = extractString(json, "version")      ?: return failedCheck()
+        val notes       = extractString(json, "release_notes") ?: "Bug fixes and security improvements"
+        val rawDownload = extractString(json, "download_url") ?: ""
+        val latestCode  = extractInt(json, "version_code")    ?: return failedCheck()
+
+        // FIX: validate and sanitize version string (only digits and dots)
+        if (!latest.matches(Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\$"))) return failedCheck()
+
+        // FIX: only allow download URLs from trusted domains
+        val safeDownload = if (ALLOWED_DOWNLOAD_PREFIXES.any { rawDownload.startsWith(it) })
+            rawDownload else ""
+
+        val updateAvailable = latestCode > CURRENT_VERSION_CODE
+
+        return UpdateInfo(
+            currentVersion  = CURRENT_VERSION,
+            latestVersion   = latest,
+            updateAvailable = updateAvailable,
+            releaseNotes    = notes.take(500),   // cap notes length
+            downloadUrl     = safeDownload
+        )
+    }
+
+    private fun noUpdate() = UpdateInfo(
+        currentVersion  = CURRENT_VERSION, latestVersion = CURRENT_VERSION,
+        updateAvailable = false, releaseNotes = "", downloadUrl = ""
+    )
+
+    private fun failedCheck() = UpdateInfo(
+        currentVersion  = CURRENT_VERSION, latestVersion = CURRENT_VERSION,
+        updateAvailable = false, releaseNotes = "", downloadUrl = "", checkFailed = true
+    )
+
+    private fun extractString(json: String, key: String): String? {
+        val regex = Regex(""""$key"\s*:\s*"([^"]{0,500})"""")
+        return regex.find(json)?.groupValues?.get(1)
+    }
+
+    private fun extractInt(json: String, key: String): Int? {
+        val regex = Regex(""""$key"\s*:\s*(\d{1,10})""")
+        return regex.find(json)?.groupValues?.get(1)?.toIntOrNull()
+    }
+}

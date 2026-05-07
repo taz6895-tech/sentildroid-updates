@@ -1,0 +1,156 @@
+package com.sentineldroid.ui.virusscan
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.sentineldroid.R
+import com.sentineldroid.scanner.ThreatLevel
+import com.sentineldroid.scanner.VirusItem
+import com.sentineldroid.scanner.VirusScanner
+import kotlinx.coroutines.launch
+
+class VirusScanFragment : Fragment() {
+
+    private lateinit var container: LinearLayout
+    private lateinit var btnScan: Button
+    private lateinit var tvStatus: TextView
+    private lateinit var tvResult: TextView
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+        return inflater.inflate(R.layout.fragment_virus_scan, container, false)
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        container = view.findViewById(R.id.ll_virus_container)
+        btnScan = view.findViewById(R.id.btn_virus_scan)
+        tvStatus = view.findViewById(R.id.tv_virus_status)
+        tvResult = view.findViewById(R.id.tv_virus_result)
+
+        btnScan.setOnClickListener { runScan() }
+        runScan()
+    }
+
+    private fun runScan() {
+        btnScan.isEnabled = false
+        tvStatus.text = "Scanning all installed apps..."
+        tvResult.text = "Please wait..."
+        container.removeAllViews()
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val scanner = VirusScanner(requireContext())
+
+                // Scan in stages for feedback
+                tvStatus.text = "Checking against malware database..."
+                val viruses = scanner.scan()
+
+                if (viruses.isEmpty()) {
+                    tvResult.text = "✅ CLEAN"
+                    tvResult.setTextColor(ContextCompat.getColor(requireContext(), R.color.threat_safe))
+                    tvStatus.text = "No malware or suspicious apps detected."
+                    addCleanMessage()
+                } else {
+                    val critCount = viruses.count { it.severity == ThreatLevel.CRITICAL }
+                    tvResult.text = if (critCount > 0) "⚠️ INFECTED" else "⚠️ SUSPICIOUS"
+                    tvResult.setTextColor(ContextCompat.getColor(requireContext(),
+                        if (critCount > 0) R.color.threat_critical else R.color.threat_high))
+                    tvStatus.text = "${viruses.size} threat(s) found — tap REMOVE to uninstall"
+
+                    for (item in viruses) {
+                        addVirusCard(item)
+                    }
+                }
+            } catch (e: Exception) {
+                tvStatus.text = "Scan failed — please try again"
+                tvResult.text = "ERROR"
+            } finally {
+                btnScan.isEnabled = true
+            }
+        }
+    }
+
+    private fun addVirusCard(item: VirusItem) {
+        val ctx = requireContext()
+        val inflater = LayoutInflater.from(ctx)
+        val card = inflater.inflate(R.layout.item_virus, container, false)
+
+        val ivIcon: ImageView = card.findViewById(R.id.iv_virus_icon)
+        val tvName: TextView = card.findViewById(R.id.tv_virus_name)
+        val tvPkg: TextView = card.findViewById(R.id.tv_virus_pkg)
+        val tvBadge: TextView = card.findViewById(R.id.tv_virus_badge)
+        val tvReason: TextView = card.findViewById(R.id.tv_virus_reason)
+        val btnRemove: Button = card.findViewById(R.id.btn_remove)
+        val btnAppInfo: Button = card.findViewById(R.id.btn_app_info)
+
+        if (item.icon != null) ivIcon.setImageDrawable(item.icon)
+        else ivIcon.setImageResource(R.drawable.ic_app_default)
+
+        tvName.text = item.appName
+        tvPkg.text = item.packageName
+        tvReason.text = item.reason
+
+        val (badgeText, badgeColor) = when (item.severity) {
+            ThreatLevel.CRITICAL -> Pair("MALWARE", R.color.threat_critical)
+            ThreatLevel.HIGH -> Pair("HIGH RISK", R.color.threat_high)
+            ThreatLevel.MEDIUM -> Pair("SUSPICIOUS", R.color.threat_medium)
+            else -> Pair("LOW RISK", R.color.threat_low)
+        }
+        tvBadge.text = badgeText
+        tvBadge.setBackgroundColor(ContextCompat.getColor(ctx, badgeColor))
+
+        // Remove = open Android's app uninstall dialog
+        btnRemove.setOnClickListener {
+            // FIX: validate package name before building URI to prevent injection
+            val pkg = item.packageName
+            if (!pkg.matches(Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+\$")) || pkg.length > 255) {
+                return@setOnClickListener
+            }
+            try {
+                val intent = Intent(Intent.ACTION_DELETE).apply {
+                    data = Uri.parse("package:$pkg")
+                    putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                }
+                startActivity(intent)
+            } catch (e: Exception) {
+                openAppInfo(pkg)
+            }
+        }
+
+        // App Info = open the full app settings page
+        btnAppInfo.setOnClickListener {
+            openAppInfo(item.packageName)
+        }
+
+        container.addView(card)
+    }
+
+    private fun openAppInfo(packageName: String) {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        startActivity(intent)
+    }
+
+    private fun addCleanMessage() {
+        val tv = TextView(requireContext()).apply {
+            text = "✅ All apps passed the malware scan.\n\nNo known malware, stalkerware, or highly suspicious apps were detected on your device."
+            textSize = 15f
+            setPadding(16, 32, 16, 32)
+            setTextColor(ContextCompat.getColor(requireContext(), R.color.threat_safe))
+            gravity = android.view.Gravity.CENTER
+        }
+        container.addView(tv)
+    }
+}

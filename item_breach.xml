@@ -1,0 +1,184 @@
+package com.sentineldroid.ui.vulnscan
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.cardview.widget.CardView
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.sentineldroid.R
+import com.sentineldroid.scanner.FixType
+import com.sentineldroid.scanner.ThreatLevel
+import com.sentineldroid.scanner.VulnItem
+import com.sentineldroid.scanner.VulnerabilityScanner
+import kotlinx.coroutines.launch
+
+class VulnScanFragment : Fragment() {
+
+    private lateinit var container: LinearLayout
+    private lateinit var btnScan: Button
+    private lateinit var tvStatus: TextView
+    private lateinit var tvScore: TextView
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+        return inflater.inflate(R.layout.fragment_vuln_scan, container, false)
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        container = view.findViewById(R.id.ll_vuln_container)
+        btnScan = view.findViewById(R.id.btn_vuln_scan)
+        tvStatus = view.findViewById(R.id.tv_vuln_status)
+        tvScore = view.findViewById(R.id.tv_vuln_score)
+
+        btnScan.setOnClickListener { runScan() }
+        runScan()
+    }
+
+    private fun runScan() {
+        btnScan.isEnabled = false
+        tvStatus.text = "Scanning device configuration..."
+        container.removeAllViews()
+        tvScore.text = "Scanning..."
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val scanner = VulnerabilityScanner(requireContext())
+                val vulns = scanner.scan()
+
+                if (vulns.isEmpty()) {
+                    tvStatus.text = "✅ No vulnerabilities found!"
+                    tvScore.text = "SECURE"
+                    tvScore.setTextColor(ContextCompat.getColor(requireContext(), R.color.threat_safe))
+                    addEmptyCard()
+                } else {
+                    val critCount = vulns.count { it.severity == ThreatLevel.CRITICAL }
+                    val highCount = vulns.count { it.severity == ThreatLevel.HIGH }
+                    tvStatus.text = "${vulns.size} vulnerability/vulnerabilities found — tap FIX to resolve"
+
+                    val scoreText = when {
+                        critCount > 0 -> "CRITICAL"
+                        highCount > 0 -> "AT RISK"
+                        else -> "FAIR"
+                    }
+                    val scoreColor = when {
+                        critCount > 0 -> R.color.threat_critical
+                        highCount > 0 -> R.color.threat_high
+                        else -> R.color.threat_medium
+                    }
+                    tvScore.text = scoreText
+                    tvScore.setTextColor(ContextCompat.getColor(requireContext(), scoreColor))
+
+                    for (vuln in vulns) {
+                        addVulnCard(vuln)
+                    }
+                }
+            } catch (e: Exception) {
+                tvStatus.text = "Scan failed — please try again"
+            } finally {
+                btnScan.isEnabled = true
+            }
+        }
+    }
+
+    private fun addVulnCard(vuln: VulnItem) {
+        val ctx = requireContext()
+        val inflater = LayoutInflater.from(ctx)
+        val card = inflater.inflate(R.layout.item_vuln, container, false)
+
+        val tvTitle: TextView = card.findViewById(R.id.tv_vuln_title)
+        val tvBadge: TextView = card.findViewById(R.id.tv_vuln_badge)
+        val tvDesc: TextView = card.findViewById(R.id.tv_vuln_desc)
+        val tvDetail: TextView = card.findViewById(R.id.tv_vuln_detail)
+        val tvExpandDetail: TextView = card.findViewById(R.id.tv_expand_detail)
+        val btnFix: Button = card.findViewById(R.id.btn_fix)
+
+        tvTitle.text = vuln.title
+        tvDesc.text = vuln.description
+        tvDetail.text = vuln.detail
+        tvDetail.visibility = View.GONE
+
+        // Toggle detail
+        tvExpandDetail.setOnClickListener {
+            if (tvDetail.visibility == View.GONE) {
+                tvDetail.visibility = View.VISIBLE
+                tvExpandDetail.text = "Show less ▲"
+            } else {
+                tvDetail.visibility = View.GONE
+                tvExpandDetail.text = "Why is this dangerous? ▼"
+            }
+        }
+
+        // Severity badge
+        val (badgeText, badgeColor) = when (vuln.severity) {
+            ThreatLevel.CRITICAL -> Pair("CRITICAL", R.color.threat_critical)
+            ThreatLevel.HIGH -> Pair("HIGH", R.color.threat_high)
+            ThreatLevel.MEDIUM -> Pair("MEDIUM", R.color.threat_medium)
+            ThreatLevel.LOW -> Pair("LOW", R.color.threat_low)
+            ThreatLevel.SAFE -> Pair("SAFE", R.color.threat_safe)
+        }
+        tvBadge.text = badgeText
+        tvBadge.setBackgroundColor(ContextCompat.getColor(ctx, badgeColor))
+
+        // Fix button
+        if (vuln.fixType == FixType.NONE) {
+            btnFix.text = "No Automatic Fix"
+            btnFix.isEnabled = false
+            btnFix.alpha = 0.5f
+        } else {
+            btnFix.text = "🔧 ${vuln.fixLabel}"
+            btnFix.setOnClickListener {
+                launchFix(vuln)
+            }
+        }
+
+        container.addView(card)
+    }
+
+    private fun launchFix(vuln: VulnItem) {
+        try {
+            when (vuln.fixType) {
+                FixType.OPEN_SETTINGS -> {
+                    val intent = vuln.fixIntent ?: Intent(Settings.ACTION_SETTINGS)
+                    startActivity(intent)
+                }
+                FixType.REVOKE_ADMIN -> {
+                    startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                }
+                FixType.UNINSTALL_APP -> {
+                    val pkg = vuln.fixPackage ?: return
+                    // FIX: validate package name before building uninstall URI
+                    if (!pkg.matches(Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+\$")) || pkg.length > 255) return
+                    val intent = Intent(Intent.ACTION_DELETE).apply {
+                        data = Uri.parse("package:$pkg")
+                    }
+                    startActivity(intent)
+                }
+                FixType.NONE -> {}
+            }
+        } catch (e: Exception) {
+            // Fallback to general settings
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private fun addEmptyCard() {
+        val tv = TextView(requireContext()).apply {
+            text = "✅ Your device configuration looks good!\n\nAll key security settings are properly configured."
+            textSize = 15f
+            setPadding(16, 32, 16, 32)
+            setTextColor(ContextCompat.getColor(requireContext(), R.color.threat_safe))
+            gravity = android.view.Gravity.CENTER
+        }
+        container.addView(tv)
+    }
+}

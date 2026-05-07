@@ -1,0 +1,166 @@
+package com.sentineldroid.ui.tools
+
+import android.os.Bundle
+import android.view.*
+import android.widget.*
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.navigation.fragment.findNavController
+import com.sentineldroid.R
+
+data class ToolItem(
+    val emoji: String,
+    val title: String,
+    val subtitle: String,
+    val navId: Int,
+    val isNew: Boolean = false
+)
+
+class ToolsHubFragment : Fragment() {
+
+    override fun onCreateView(inflater: LayoutInflater, c: ViewGroup?, s: Bundle?) =
+        inflater.inflate(R.layout.fragment_tools_hub, c, false)
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+
+        val container: LinearLayout = view.findViewById(R.id.ll_tools_container)
+
+        // Existing tools
+        addSectionHeader(container, "🔍 Scanning & Detection")
+        addToolRow(container, ToolItem("🌐", "Network Security",
+            "Wi-Fi encryption, VPN status, hotspot risks", R.id.networkFragment))
+        addToolRow(container, ToolItem("⚠️", "Threat Monitor",
+            "Keyloggers • Device admins • Location trackers", R.id.threatsFragment))
+        addToolRow(container, ToolItem("🔎", "Device Integrity",
+            "Root access, emulators, debug builds", R.id.rootCheckFragment))
+
+        // New tools - Privacy & Data
+        addSectionHeader(container, "🔒 Privacy & Data")
+        addToolRow(container, ToolItem("📋", "Clipboard Monitor",
+            "Detects sensitive data and apps reading your clipboard",
+            R.id.clipboardFragment, isNew = true))
+        addToolRow(container, ToolItem("🌐", "DNS Leak Checker",
+            "Tests if your VPN is leaking DNS queries to your ISP",
+            R.id.dnsFragment, isNew = true))
+        addToolRow(container, ToolItem("👁️", "Privacy Audit",
+            "All app permissions grouped by risk category",
+            R.id.privacyAuditFragment))
+        addToolRow(container, ToolItem("🎙️", "Mic, Camera & Location Guard",
+            "See which apps accessed your sensors and when",
+            R.id.micCameraFragment))
+        addToolRow(container, ToolItem("🛜", "WiFi History Audit",
+            "Log of every network detected — spots insecure hotspots",
+            R.id.wifiHistoryFragment, isNew = true))
+
+        // New tools - Protection
+        addSectionHeader(container, "🛡️ Protection Tools")
+        addToolRow(container, ToolItem("💬", "SMS Phishing Scanner",
+            "Scans your inbox for scam links and phishing keywords",
+            R.id.smsFragment, isNew = true))
+        addToolRow(container, ToolItem("🔗", "Link Safety Checker",
+            "Paste any URL to check for phishing & malware",
+            R.id.phishingFragment))
+        addToolRow(container, ToolItem("🔐", "Password Strength Checker",
+            "Offline — check password strength and crack time",
+            R.id.passwordFragment, isNew = true))
+        addToolRow(container, ToolItem("🔓", "Data Breach Monitor",
+            "Check if your email or passwords were leaked online",
+            R.id.breachFragment))
+        addToolRow(container, ToolItem("🗑️", "Secure File Eraser",
+            "Overwrites files before deletion — forensics-proof",
+            R.id.eraserFragment, isNew = true))
+
+        // Reporting
+        addSectionHeader(container, "📊 Reports")
+        addToolRow(container, ToolItem("📊", "Security Report Log",
+            "Full history of all scans and threats detected",
+            R.id.securityLogFragment))
+    }
+
+    private fun addSectionHeader(container: LinearLayout, title: String) {
+        val ctx = requireContext()
+        container.addView(TextView(ctx).apply {
+            text = title
+            textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+            setPadding(16, 20, 16, 6)
+            setBackgroundColor(ContextCompat.getColor(ctx, R.color.background))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        })
+    }
+
+    private fun addToolRow(container: LinearLayout, tool: ToolItem) {
+        val ctx = requireContext()
+
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(16, 14, 16, 14)
+            setBackgroundColor(ContextCompat.getColor(ctx, R.color.surface))
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).also { it.bottomMargin = 1 }
+            setOnClickListener {
+                try { findNavController().navigate(tool.navId) }
+                catch (_: Exception) {}
+            }
+        }
+
+        // Emoji
+        row.addView(TextView(ctx).apply {
+            text = tool.emoji; textSize = 24f; setPadding(0, 0, 14, 0)
+        })
+
+        // Text block
+        val textBlock = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        textBlock.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(TextView(ctx).apply {
+                text = tool.title; textSize = 14f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+            })
+            if (tool.isNew) {
+                addView(TextView(ctx).apply {
+                    text = " NEW"; textSize = 10f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(ContextCompat.getColor(ctx, R.color.primary))
+                    setPadding(6, 0, 0, 0)
+                })
+            }
+        })
+        textBlock.addView(TextView(ctx).apply {
+            text = tool.subtitle; textSize = 12f
+            setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+        })
+        row.addView(textBlock)
+
+        // Chevron
+        row.addView(TextView(ctx).apply {
+            text = "›"; textSize = 20f
+            setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+        })
+
+        container.addView(row)
+
+        // Divider
+        container.addView(View(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 1
+            ).also { it.marginStart = 60 }
+            setBackgroundColor(ContextCompat.getColor(ctx, R.color.divider))
+        })
+    }
+}
